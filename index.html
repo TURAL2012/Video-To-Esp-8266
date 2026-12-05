@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP8266 OLED Media Uploader</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0284c7;
+      --danger: #ef4444;
+      --success: #22c55e;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 22px;
+      box-shadow: 0 12px 30px rgba(0,0,0,0.35);
+    }
+    h1 { font-size: 1.25rem; margin: 0 0 6px; }
+    p.sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 18px; }
+    label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
+    input[type="text"], input[type="password"], input[type="file"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: #0f172a;
+      color: var(--text);
+      margin-bottom: 14px;
+      font-size: 0.92rem;
+    }
+    .row { display: flex; gap: 10px; }
+    .row > div { flex: 1; }
+    button {
+      width: 100%;
+      padding: 11px;
+      border: none;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #0f172a;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    button:hover { background: var(--accent-hover); color: #fff; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status {
+      margin-top: 14px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 0.86rem;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      white-space: pre-wrap;
+      word-break: break-word;
+      display: none;
+    }
+    .status.show { display: block; }
+    .status.ok { border-color: var(--success); color: #86efac; }
+    .status.err { border-color: var(--danger); color: #fca5a5; }
+    .list {
+      margin-top: 18px;
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+    }
+    .list-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .list-header span { font-size: 0.85rem; color: var(--muted); }
+    .mini-btn {
+      width: auto;
+      padding: 5px 10px;
+      font-size: 0.78rem;
+      background: #334155;
+      color: var(--text);
+    }
+    .file-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 6px;
+      font-size: 0.85rem;
+    }
+    .del-btn {
+      width: auto;
+      padding: 4px 8px;
+      font-size: 0.75rem;
+      background: var(--danger);
+      color: #fff;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>OLED Media Uploader</h1>
+    <p class="sub">Upload photos or videos to <code>media/</code> for automatic ESP8266 conversion.</p>
+
+    <div class="row">
+      <div>
+        <label for="owner">GitHub Username</label>
+        <input id="owner" type="text" placeholder="e.g. turaladilov" />
+      </div>
+      <div>
+        <label for="repo">Repository Name</label>
+        <input id="repo" type="text" placeholder="e.g. esp8266-oled-media" />
+      </div>
+    </div>
+
+    <label for="token">Access Password (GitHub Fine-Grained Token)</label>
+    <input id="token" type="password" placeholder="github_pat_..." />
+
+    <label for="fileInput">Choose Photo or Video (.jpg, .png, .webp, .mp4, .mov)</label>
+    <input id="fileInput" type="file" accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.avi,.mkv" />
+
+    <button id="uploadBtn">Upload to GitHub</button>
+    <div id="status" class="status"></div>
+
+    <div class="list">
+      <div class="list-header">
+        <span>Files in <code>media/</code></span>
+        <button id="refreshBtn" class="mini-btn" type="button">Refresh</button>
+      </div>
+      <div id="fileList"></div>
+    </div>
+  </div>
+
+  <script>
+    const ownerEl = document.getElementById("owner");
+    const repoEl = document.getElementById("repo");
+    const tokenEl = document.getElementById("token");
+    const fileEl = document.getElementById("fileInput");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const refreshBtn = document.getElementById("refreshBtn");
+    const statusEl = document.getElementById("status");
+    const fileListEl = document.getElementById("fileList");
+
+    // Pre-fill saved repo info (token kept only in sessionStorage for current tab)
+    ownerEl.value = localStorage.getItem("gh_owner") || "";
+    repoEl.value = localStorage.getItem("gh_repo") || "";
+    tokenEl.value = sessionStorage.getItem("gh_token") || "";
+
+    function setStatus(msg, type = "") {
+      statusEl.textContent = msg;
+      statusEl.className = "status show " + type;
+    }
+
+    function sanitizeFilename(name) {
+      return name.trim().replace(/\s+/g, "_").replace(/[^a-zA-Z0-9._-]/g, "");
+    }
+
+    function arrayBufferToBase64(buffer) {
+      const bytes = new Uint8Array(buffer);
+      const chunkSize = 0x8000;
+      let binary = "";
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize));
+      }
+      return btoa(binary);
+    }
+
+    function saveCreds() {
+      localStorage.setItem("gh_owner", ownerEl.value.trim());
+      localStorage.setItem("gh_repo", repoEl.value.trim());
+      sessionStorage.setItem("gh_token", tokenEl.value.trim());
+    }
+
+    async function ghFetch(path, options = {}) {
+      const owner = ownerEl.value.trim();
+      const repo = repoEl.value.trim();
+      const token = tokenEl.value.trim();
+      const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${path}`;
+      const headers = {
+        "Accept": "application/vnd.github+json",
+        "Authorization": `Bearer ${token}`,
+        ...(options.headers || {})
+      };
+      return fetch(url, { ...options, headers });
+    }
+
+    async function loadFileList() {
+      const owner = ownerEl.value.trim();
+      const repo = repoEl.value.trim();
+      const token = tokenEl.value.trim();
+      if (!owner || !repo || !token) return;
+
+      saveCreds();
+      fileListEl.innerHTML = "<div style='color:#94a3b8;font-size:0.82rem;'>Loading...</div>";
+
+      try {
+        const res = await ghFetch("contents/media");
+        if (res.status === 404) {
+          fileListEl.innerHTML = "<div style='color:#94a3b8;font-size:0.82rem;'>media/ folder is empty.</div>";
+          return;
+        }
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const items = await res.json();
+        fileListEl.innerHTML = "";
+
+        items.filter(item => item.type === "file").forEach(item => {
+          const row = document.createElement("div");
+          row.className = "file-item";
+
+          const nameSpan = document.createElement("span");
+          nameSpan.textContent = `${item.name} (${Math.round(item.size / 1024)} KB)`;
+
+          const delBtn = document.createElement("button");
+          delBtn.className = "del-btn";
+          delBtn.textContent = "Delete";
+          delBtn.onclick = () => deleteFile(item.name, item.sha);
+
+          row.appendChild(nameSpan);
+          row.appendChild(delBtn);
+          fileListEl.appendChild(row);
+        });
+      } catch (err) {
+        fileListEl.innerHTML = `<div style='color:#fca5a5;font-size:0.82rem;'>Could not list files: ${err.message}</div>`;
+      }
+    }
+
+    async function deleteFile(filename, sha) {
+      if (!confirm(`Delete media/${filename}?`)) return;
+      setStatus(`Deleting ${filename}...`);
+      try {
+        const res = await ghFetch(`contents/media/${encodeURIComponent(filename)}`, {
+          method: "DELETE",
+          body: JSON.stringify({
+            message: `Delete media/${filename}`,
+            sha: sha
+          })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.message || `HTTP ${res.status}`);
+        }
+        setStatus(`Deleted media/${filename}. GitHub Action will update manifest.`, "ok");
+        loadFileList();
+      } catch (err) {
+        setStatus(`Delete failed: ${err.message}`, "err");
+      }
+    }
+
+    uploadBtn.addEventListener("click", async () => {
+      const owner = ownerEl.value.trim();
+      const repo = repoEl.value.trim();
+      const token = tokenEl.value.trim();
+      const file = fileEl.files[0];
+
+      if (!owner || !repo || !token) {
+        setStatus("Enter GitHub username, repository name, and password token.", "err");
+        return;
+      }
+      if (!file) {
+        setStatus("Please choose a photo or video file first.", "err");
+        return;
+      }
+      if (file.size > 25 * 1024 * 1024) {
+        setStatus("File is over 25 MB. Keep videos short for GitHub API upload.", "err");
+        return;
+      }
+
+      saveCreds();
+      uploadBtn.disabled = true;
+      const cleanName = sanitizeFilename(file.name);
+      const targetPath = `contents/media/${encodeURIComponent(cleanName)}`;
+
+      try {
+        setStatus("Reading file...");
+        const buf = await file.arrayBuffer();
+        const b64 = arrayBufferToBase64(buf);
+
+        // Check if file already exists to get its SHA for overwriting
+        let existingSha = null;
+        const checkRes = await ghFetch(targetPath);
+        if (checkRes.ok) {
+          const existing = await checkRes.json();
+          existingSha = existing.sha;
+        }
+
+        setStatus(`Uploading media/${cleanName}...`);
+        const body = {
+          message: `Upload media/${cleanName} via OLED Uploader`,
+          content: b64
+        };
+        if (existingSha) body.sha = existingSha;
+
+        const putRes = await ghFetch(targetPath, {
+          method: "PUT",
+          body: JSON.stringify(body)
+        });
+
+        if (!putRes.ok) {
+          const errData = await putRes.json().catch(() => ({}));
+          throw new Error(errData.message || `HTTP ${putRes.status}`);
+        }
+
+        setStatus(
+          `Uploaded media/${cleanName} successfully!\nGitHub Actions is now converting it for your ESP8266.`,
+          "ok"
+        );
+        fileEl.value = "";
+        loadFileList();
+      } catch (err) {
+        setStatus(`Upload error: ${err.message}`, "err");
+      } finally {
+        uploadBtn.disabled = false;
+      }
+    });
+
+    refreshBtn.addEventListener("click", loadFileList);
+    if (ownerEl.value && repoEl.value && tokenEl.value) loadFileList();
+  </script>
+</body>
+</html>
