@@ -15,17 +15,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install Pillow & OpenCV
-        run: pip install pillow opencv-python numpy
+      - name: Install dependencies
+        run: pip install --upgrade pip && pip install pillow opencv-python-headless numpy
 
       - name: Convert media and generate oled/manifest.json
-        run: python scripts/media_to_oled.py
+        run: python -u scripts/media_to_oled.py
 
       - name: Commit and push oled/ updates
         run: |
@@ -34,7 +36,8 @@ jobs:
           git add -f oled/
           if ! git diff --staged --quiet; then
             git commit -m "Auto-update oled/manifest.json and BIN files"
+            git pull --rebase origin "${GITHUB_REF#refs/heads/}" || true
             git push
           else
-            echo "No changes in oled/"
+            echo "No changes in oled/ to push."
           fi
