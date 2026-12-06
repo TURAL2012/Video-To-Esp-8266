@@ -1,4 +1,3 @@
-import glob
 import json
 import os
 import cv2
@@ -8,6 +7,9 @@ from PIL import Image
 WIDTH = 128
 HEIGHT = 64
 FRAME_BYTES = (WIDTH * HEIGHT) // 8  # 1024 bytes
+
+PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
+VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv"}
 
 
 def pil_to_xbm_bytes(img: Image.Image) -> bytes:
@@ -19,89 +21,110 @@ def pil_to_xbm_bytes(img: Image.Image) -> bytes:
     return packed.tobytes()
 
 
-def convert_all_photos(out_dir: str) -> list:
-    os.makedirs(out_dir, exist_ok=True)
-    patterns = ["media/*.jpg", "media/*.jpeg", "media/*.png", "media/*.webp"]
-    files = []
-    for pat in patterns:
-        files.extend(glob.glob(pat))
-    files = sorted(set(files))
-
-    result = []
-    for path in files:
-        base = os.path.splitext(os.path.basename(path))[0]
-        bin_name = f"{base}.bin"
-        out_path = os.path.join(out_dir, bin_name)
-
-        with Image.open(path) as img:
-            data = pil_to_xbm_bytes(img)
-        with open(out_path, "wb") as f:
-            f.write(data)
-
-        result.append(bin_name)
-        print(f"[PHOTO] {path} -> {out_path} ({len(data)} bytes)")
-    return result
+def save_photo_bin(src_path: str, dst_bin_path: str) -> None:
+    os.makedirs(os.path.dirname(dst_bin_path) or ".", exist_ok=True)
+    with Image.open(src_path) as img:
+        data = pil_to_xbm_bytes(img)
+    with open(dst_bin_path, "wb") as f:
+        f.write(data)
 
 
-def convert_all_videos(out_dir: str, target_fps: int = 8, max_frames: int = 180) -> list:
-    os.makedirs(out_dir, exist_ok=True)
-    patterns = ["media/*.mp4", "media/*.mov", "media/*.avi", "media/*.mkv"]
-    files = []
-    for pat in patterns:
-        files.extend(glob.glob(pat))
-    files = sorted(set(files))
+def save_video_bin(src_path: str, dst_bin_path: str, target_fps: int = 8, max_frames: int = 180) -> None:
+    os.makedirs(os.path.dirname(dst_bin_path) or ".", exist_ok=True)
+    cap = cv2.VideoCapture(src_path)
+    if not cap.isOpened():
+        raise RuntimeError(f"Video acilmadi: {src_path}")
 
-    result = []
-    for path in files:
-        base = os.path.splitext(os.path.basename(path))[0]
-        bin_name = f"{base}.bin"
-        out_path = os.path.join(out_dir, bin_name)
+    src_fps = cap.get(cv2.CAP_PROP_FPS)
+    if not src_fps or src_fps <= 1:
+        src_fps = 25.0
 
-        cap = cv2.VideoCapture(path)
-        if not cap.isOpened():
-            print(f"[WARN] Video acilmadi: {path}")
+    step = max(1, int(round(src_fps / float(target_fps))))
+    frames_written = 0
+    frame_idx = 0
+
+    with open(dst_bin_path, "wb") as f:
+        while cap.isOpened() and frames_written < max_frames:
+            ret, frame = cap.read()
+            if not ret:
+                break
+            if frame_idx % step == 0:
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                xbm_frame = pil_to_xbm_bytes(Image.fromarray(rgb))
+                if len(xbm_frame) == FRAME_BYTES:
+                    f.write(xbm_frame)
+                    frames_written += 1
+            frame_idx += 1
+
+    cap.release()
+
+
+def scan_dir_media(src_dir: str, out_photo_dir: str, out_video_dir: str) -> tuple[list[str], list[str]]:
+    photos = []
+    videos = []
+
+    if not os.path.isdir(src_dir):
+        return photos, videos
+
+    for entry in sorted(os.listdir(src_dir)):
+        full_path = os.path.join(src_dir, entry)
+        if not os.path.isfile(full_path):
             continue
 
-        src_fps = cap.get(cv2.CAP_PROP_FPS)
-        if not src_fps or src_fps <= 1:
-            src_fps = 25.0
+        base, ext = os.path.splitext(entry)
+        ext = ext.lower()
+        bin_name = f"{base}.bin"
 
-        step = max(1, int(round(src_fps / float(target_fps))))
-        frames_written = 0
-        frame_idx = 0
+        if ext in PHOTO_EXTS:
+            save_photo_bin(full_path, os.path.join(out_photo_dir, bin_name))
+            photos.append(bin_name)
+        elif ext in VIDEO_EXTS:
+            save_video_bin(full_path, os.path.join(out_video_dir, bin_name))
+            videos.append(bin_name)
 
-        with open(out_path, "wb") as f:
-            while cap.isOpened() and frames_written < max_frames:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                if frame_idx % step == 0:
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    xbm_frame = pil_to_xbm_bytes(Image.fromarray(rgb))
-                    if len(xbm_frame) == FRAME_BYTES:
-                        f.write(xbm_frame)
-                        frames_written += 1
-                frame_idx += 1
-
-        cap.release()
-        result.append(bin_name)
-        print(f"[VIDEO] {path} -> {out_path} ({frames_written} frames)")
-    return result
+    return photos, videos
 
 
 def main() -> None:
-    os.makedirs("oled", exist_ok=True)
-    photos = convert_all_photos("oled/photos")
-    videos = convert_all_videos("oled/videos", target_fps=8, max_frames=180)
+    media_root = "media"
+    oled_root = "oled"
+    os.makedirs(media_root, exist_ok=True)
+    os.makedirs(os.path.join(oled_root, "photos"), exist_ok=True)
+    os.makedirs(os.path.join(oled_root, "videos"), exist_ok=True)
+
+    root_photos, root_videos = scan_dir_media(
+        media_root,
+        os.path.join(oled_root, "photos"),
+        os.path.join(oled_root, "videos"),
+    )
+
+    folders_data = []
+    for entry in sorted(os.listdir(media_root)):
+        sub_src = os.path.join(media_root, entry)
+        if os.path.isdir(sub_src):
+            sub_photos, sub_videos = scan_dir_media(
+                sub_src,
+                os.path.join(oled_root, "photos", entry),
+                os.path.join(oled_root, "videos", entry),
+            )
+            folders_data.append({
+                "name": entry,
+                "photos": sub_photos,
+                "videos": sub_videos,
+            })
 
     manifest = {
-        "photos": photos,
-        "videos": videos
+        "photos": root_photos,
+        "videos": root_videos,
+        "folders": folders_data,
     }
-    with open("oled/manifest.json", "w", encoding="utf-8") as f:
+
+    manifest_path = os.path.join(oled_root, "manifest.json")
+    with open(manifest_path, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
 
-    print("Manifest updated:", manifest)
+    print("Generated:", manifest_path)
+    print(json.dumps(manifest, indent=2))
 
 
 if __name__ == "__main__":
