@@ -1,0 +1,40 @@
+name: Auto Build OLED Media & Manifest
+
+on:
+  push:
+    paths:
+      - "media/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-media:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow & OpenCV
+        run: pip install pillow opencv-python numpy
+
+      - name: Convert media and generate oled/manifest.json
+        run: python scripts/media_to_oled.py
+
+      - name: Commit and push oled/ updates
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -f oled/
+          if ! git diff --staged --quiet; then
+            git commit -m "Auto-update oled/manifest.json and BIN files"
+            git push
+          else
+            echo "No changes in oled/"
+          fi
