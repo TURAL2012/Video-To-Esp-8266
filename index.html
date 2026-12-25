@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OLED Media Uploader</title>
+  <title>ESP32 OLED Media & Audio Uploader</title>
   <style>
     :root {
       --bg: #0f172a;
@@ -15,6 +15,7 @@
       --accent-hover: #0284c7;
       --danger: #ef4444;
       --success: #22c55e;
+      --folder: #f59e0b;
     }
     * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
     body {
@@ -29,7 +30,7 @@
     }
     .card {
       width: 100%;
-      max-width: 440px;
+      max-width: 500px;
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: 14px;
@@ -37,18 +38,20 @@
       box-shadow: 0 12px 30px rgba(0,0,0,0.35);
     }
     h1 { font-size: 1.25rem; margin: 0 0 6px; }
-    p.sub { color: var(--muted); font-size: 0.88rem; margin: 0 0 18px; }
+    p.sub { color: var(--muted); font-size: 0.86rem; margin: 0 0 16px; }
     label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }
-    input[type="password"], input[type="file"] {
+    input[type="password"], input[type="text"], input[type="file"] {
       width: 100%;
       padding: 10px 12px;
       border-radius: 8px;
       border: 1px solid var(--border);
       background: #0f172a;
       color: var(--text);
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       font-size: 0.92rem;
     }
+    .row { display: flex; gap: 8px; margin-bottom: 12px; }
+    .row input { margin-bottom: 0; }
     button {
       width: 100%;
       padding: 11px;
@@ -57,16 +60,37 @@
       background: var(--accent);
       color: #0f172a;
       font-weight: 700;
-      font-size: 0.95rem;
+      font-size: 0.94rem;
       cursor: pointer;
     }
     button:hover { background: var(--accent-hover); color: #fff; }
     button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .mini-btn {
+      width: auto;
+      padding: 8px 12px;
+      font-size: 0.82rem;
+      background: #334155;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    .path-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: #0f172a;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 12px;
+      font-size: 0.85rem;
+    }
+    .path-bar code { color: var(--accent); }
     .status {
-      margin-top: 14px;
+      margin-top: 12px;
       padding: 10px 12px;
       border-radius: 8px;
-      font-size: 0.86rem;
+      font-size: 0.85rem;
       background: #0f172a;
       border: 1px solid var(--border);
       white-space: pre-wrap;
@@ -77,9 +101,9 @@
     .status.ok { border-color: var(--success); color: #86efac; }
     .status.err { border-color: var(--danger); color: #fca5a5; }
     .list {
-      margin-top: 18px;
+      margin-top: 16px;
       border-top: 1px solid var(--border);
-      padding-top: 14px;
+      padding-top: 12px;
     }
     .list-header {
       display: flex;
@@ -88,17 +112,11 @@
       margin-bottom: 8px;
     }
     .list-header span { font-size: 0.85rem; color: var(--muted); }
-    .mini-btn {
-      width: auto;
-      padding: 5px 10px;
-      font-size: 0.78rem;
-      background: #334155;
-      color: var(--text);
-    }
-    .file-item {
+    .item {
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 8px;
       background: #0f172a;
       border: 1px solid var(--border);
       border-radius: 8px;
@@ -106,6 +124,13 @@
       margin-bottom: 6px;
       font-size: 0.85rem;
     }
+    .item-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .item-name.folder { color: var(--folder); font-weight: 600; }
     .del-btn {
       width: auto;
       padding: 4px 8px;
@@ -117,21 +142,36 @@
 </head>
 <body>
   <div class="card">
-    <h1>OLED Media Uploader</h1>
-    <p class="sub">Şəkil və ya video yüklə — avtomatik <code>media/</code> qovluğuna düşəcək.</p>
+    <h1>ESP32 Media & Audio Uploader</h1>
+    <p class="sub">Şəkil, video və <strong>musiqi</strong> fayllarını qovluqlara yüklə.</p>
 
     <label for="token">Fine-Grained Token (Şifrə)</label>
     <input id="token" type="password" placeholder="github_pat_..." />
 
-    <label for="fileInput">Fayl seç (.jpg, .png, .webp, .mp4, .mov)</label>
-    <input id="fileInput" type="file" accept=".jpg,.jpeg,.png,.webp,.mp4,.mov,.avi,.mkv" />
+    <div class="path-bar">
+      <span>Cari qovluq: <code id="currentPathLabel">media/</code></span>
+      <button id="backBtn" class="mini-btn" type="button" disabled>← Geri</button>
+    </div>
 
-    <button id="uploadBtn">Yüklə</button>
+    <label for="newFolderName">Yeni qovluq yarat (cari qovluğun içində)</label>
+    <div class="row">
+      <input id="newFolderName" type="text" placeholder="məs: memes, music, clips" />
+      <button id="createFolderBtn" class="mini-btn" type="button">+ Yarat</button>
+    </div>
+
+    <label for="fileInput">Fayl seç (Şəkil, Video və ya Musiqi)</label>
+    <input
+      id="fileInput"
+      type="file"
+      accept=".jpg,.jpeg,.png,.webp,.bmp,.mp4,.mov,.avi,.mkv,.webm,.mp3,.wav,.ogg,.m4a,.pcm"
+    />
+
+    <button id="uploadBtn">Cari qovluğa yüklə</button>
     <div id="status" class="status"></div>
 
     <div class="list">
       <div class="list-header">
-        <span><code>media/</code> faylları</span>
+        <span>Qovluq və fayllar</span>
         <button id="refreshBtn" class="mini-btn" type="button">Yenilə</button>
       </div>
       <div id="fileList"></div>
@@ -139,11 +179,16 @@
   </div>
 
   <script>
-    // BURADA ÖZ USERNAME VƏ REPO ADINI YAZ:
     const GH_OWNER = "TURAL2012";
     const GH_REPO  = "Video-To-Esp-8266";
 
+    let currentPath = "media";
+
     const tokenEl = document.getElementById("token");
+    const pathLabelEl = document.getElementById("currentPathLabel");
+    const backBtn = document.getElementById("backBtn");
+    const newFolderEl = document.getElementById("newFolderName");
+    const createFolderBtn = document.getElementById("createFolderBtn");
     const fileEl = document.getElementById("fileInput");
     const uploadBtn = document.getElementById("uploadBtn");
     const refreshBtn = document.getElementById("refreshBtn");
@@ -157,7 +202,7 @@
       statusEl.className = "status show " + type;
     }
 
-    function sanitizeFilename(name) {
+    function sanitizeName(name) {
       return name.trim().replace(/\s+/g, "_").replace(/[^a-zA-Z0-9._-]/g, "");
     }
 
@@ -171,10 +216,19 @@
       return btoa(binary);
     }
 
-    async function ghFetch(path, options = {}) {
+    function updatePathUI() {
+      pathLabelEl.textContent = currentPath + "/";
+      backBtn.disabled = (currentPath === "media");
+    }
+
+    function encodePath(path) {
+      return path.split("/").map(encodeURIComponent).join("/");
+    }
+
+    async function ghFetch(apiPath, options = {}) {
       const token = tokenEl.value.trim();
       sessionStorage.setItem("gh_token", token);
-      const url = `https://api.github.com/repos/${encodeURIComponent(GH_OWNER)}/${encodeURIComponent(GH_REPO)}/${path}`;
+      const url = `https://api.github.com/repos/${encodeURIComponent(GH_OWNER)}/${encodeURIComponent(GH_REPO)}/${apiPath}`;
       const headers = {
         "Accept": "application/vnd.github+json",
         "Authorization": `Bearer ${token}`,
@@ -183,16 +237,25 @@
       return fetch(url, { ...options, headers });
     }
 
+    function getFileIcon(name) {
+      const lower = name.toLowerCase();
+      if (/\.(mp3|wav|ogg|m4a|pcm)$/.test(lower)) return "🎵 ";
+      if (/\.(mp4|mov|avi|mkv|webm)$/.test(lower)) return "🎬 ";
+      if (/\.(jpg|jpeg|png|webp|bmp)$/.test(lower)) return "🖼️ ";
+      return "📄 ";
+    }
+
     async function loadFileList() {
+      updatePathUI();
       const token = tokenEl.value.trim();
       if (!token) return;
 
       fileListEl.innerHTML = "<div style='color:#94a3b8;font-size:0.82rem;'>Yüklənir...</div>";
 
       try {
-        const res = await ghFetch("contents/media");
+        const res = await ghFetch(`contents/${encodePath(currentPath)}`);
         if (res.status === 404) {
-          fileListEl.innerHTML = "<div style='color:#94a3b8;font-size:0.82rem;'>media/ boşdur.</div>";
+          fileListEl.innerHTML = "<div style='color:#94a3b8;font-size:0.82rem;'>Qovluq boşdur.</div>";
           return;
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -200,12 +263,37 @@
         const items = await res.json();
         fileListEl.innerHTML = "";
 
-        items.filter(item => item.type === "file").forEach(item => {
+        const dirs = items.filter(i => i.type === "dir");
+        const files = items.filter(i => i.type === "file" && i.name !== ".gitkeep");
+
+        if (!dirs.length && !files.length) {
+          fileListEl.innerHTML = "<div style='color:#94a3b8;font-size:0.82rem;'>Bu qovluq boşdur.</div>";
+          return;
+        }
+
+        dirs.forEach(dir => {
           const row = document.createElement("div");
-          row.className = "file-item";
+          row.className = "item";
 
           const nameSpan = document.createElement("span");
-          nameSpan.textContent = `${item.name} (${Math.round(item.size / 1024)} KB)`;
+          nameSpan.className = "item-name folder";
+          nameSpan.textContent = `📁 ${dir.name}`;
+          nameSpan.onclick = () => {
+            currentPath = `${currentPath}/${dir.name}`;
+            loadFileList();
+          };
+
+          row.appendChild(nameSpan);
+          fileListEl.appendChild(row);
+        });
+
+        files.forEach(item => {
+          const row = document.createElement("div");
+          row.className = "item";
+
+          const nameSpan = document.createElement("span");
+          nameSpan.className = "item-name";
+          nameSpan.textContent = `${getFileIcon(item.name)}${item.name} (${Math.round(item.size / 1024)} KB)`;
 
           const delBtn = document.createElement("button");
           delBtn.className = "del-btn";
@@ -222,13 +310,13 @@
     }
 
     async function deleteFile(filename, sha) {
-      if (!confirm(`media/${filename} silinsin?`)) return;
+      if (!confirm(`${currentPath}/${filename} silinsin?`)) return;
       setStatus(`${filename} silinir...`);
       try {
-        const res = await ghFetch(`contents/media/${encodeURIComponent(filename)}`, {
+        const res = await ghFetch(`contents/${encodePath(currentPath + "/" + filename)}`, {
           method: "DELETE",
           body: JSON.stringify({
-            message: `Delete media/${filename}`,
+            message: `Delete ${currentPath}/${filename}`,
             sha: sha
           })
         });
@@ -236,33 +324,54 @@
           const err = await res.json().catch(() => ({}));
           throw new Error(err.message || `HTTP ${res.status}`);
         }
-        setStatus(`media/${filename} silindi.`, "ok");
+        setStatus(`${currentPath}/${filename} silindi.`, "ok");
         loadFileList();
       } catch (err) {
         setStatus(`Silinmə xətası: ${err.message}`, "err");
       }
     }
 
+    createFolderBtn.addEventListener("click", async () => {
+      const token = tokenEl.value.trim();
+      const folderName = sanitizeName(newFolderEl.value);
+      if (!token) return setStatus("Əvvəl Fine-Grained Token daxil et.", "err");
+      if (!folderName) return setStatus("Qovluq adı yaz.", "err");
+
+      const fullPath = `${currentPath}/${folderName}/.gitkeep`;
+      setStatus(`Qovluq yaradılır: ${currentPath}/${folderName}/ ...`);
+      try {
+        const res = await ghFetch(`contents/${encodePath(fullPath)}`, {
+          method: "PUT",
+          body: JSON.stringify({
+            message: `Create folder ${currentPath}/${folderName}`,
+            content: ""
+          })
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.message || `HTTP ${res.status}`);
+        }
+        newFolderEl.value = "";
+        setStatus(`Qovluq yaradıldı: ${currentPath}/${folderName}/`, "ok");
+        loadFileList();
+      } catch (err) {
+        setStatus(`Qovluq yaratma xətası: ${err.message}`, "err");
+      }
+    });
+
     uploadBtn.addEventListener("click", async () => {
       const token = tokenEl.value.trim();
       const file = fileEl.files[0];
 
-      if (!token) {
-        setStatus("Fine-Grained Token daxil et.", "err");
-        return;
-      }
-      if (!file) {
-        setStatus("Əvvəl şəkil və ya video seç.", "err");
-        return;
-      }
+      if (!token) return setStatus("Fine-Grained Token daxil et.", "err");
+      if (!file) return setStatus("Əvvəl fayl seç.", "err");
       if (file.size > 25 * 1024 * 1024) {
-        setStatus("Fayl 25 MB-dan böyükdür.", "err");
-        return;
+        return setStatus("Fayl 25 MB-dan böyükdür.", "err");
       }
 
       uploadBtn.disabled = true;
-      const cleanName = sanitizeFilename(file.name);
-      const targetPath = `contents/media/${encodeURIComponent(cleanName)}`;
+      const cleanName = sanitizeName(file.name);
+      const fullPath = `${currentPath}/${cleanName}`;
 
       try {
         setStatus("Fayl oxunur...");
@@ -270,20 +379,20 @@
         const b64 = arrayBufferToBase64(buf);
 
         let existingSha = null;
-        const checkRes = await ghFetch(targetPath);
+        const checkRes = await ghFetch(`contents/${encodePath(fullPath)}`);
         if (checkRes.ok) {
           const existing = await checkRes.json();
           existingSha = existing.sha;
         }
 
-        setStatus(`media/${cleanName} yüklənir...`);
+        setStatus(`${fullPath} yüklənir...`);
         const body = {
-          message: `Upload media/${cleanName}`,
+          message: `Upload ${fullPath}`,
           content: b64
         };
         if (existingSha) body.sha = existingSha;
 
-        const putRes = await ghFetch(targetPath, {
+        const putRes = await ghFetch(`contents/${encodePath(fullPath)}`, {
           method: "PUT",
           body: JSON.stringify(body)
         });
@@ -293,7 +402,7 @@
           throw new Error(errData.message || `HTTP ${putRes.status}`);
         }
 
-        setStatus(`media/${cleanName} yükləndi! GitHub Action çevirməyə başladı.`, "ok");
+        setStatus(`${fullPath} yükləndi! GitHub Action çevirməyə başladı.`, "ok");
         fileEl.value = "";
         loadFileList();
       } catch (err) {
@@ -301,6 +410,14 @@
       } finally {
         uploadBtn.disabled = false;
       }
+    });
+
+    backBtn.addEventListener("click", () => {
+      if (currentPath === "media") return;
+      const parts = currentPath.split("/");
+      parts.pop();
+      currentPath = parts.join("/") || "media";
+      loadFileList();
     });
 
     refreshBtn.addEventListener("click", loadFileList);
