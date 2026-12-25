@@ -1,5 +1,7 @@
 name: Auto Build OLED Media & Manifest
 
+
+
 on:
   push:
     paths:
@@ -25,6 +27,8 @@ jobs:
 
       - name: Install dependencies
         run: pip install --upgrade pip && pip install pillow opencv-python-headless numpy
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg 
+        python -m pip install --upgrade pip && pip install pillow opencv-python-headless numpy
 
       - name: Convert media and generate oled/manifest.json
         run: python -u scripts/media_to_oled.py
