@@ -10,5 +10,14 @@
     "xari_bulbul.bin"
   ],
   "videos": [],
-  "folders": []
+  "audio": [],
+  "folders": [
+    {
+      "name": "musik_tural",
+      "photos": [],
+      "videos": [],
+      "audio": [],
+      "folders": []
+    }
+  ]
 }
