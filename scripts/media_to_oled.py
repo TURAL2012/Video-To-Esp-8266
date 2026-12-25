@@ -1,151 +1,99 @@
 import json
 import os
+import subprocess
 import cv2
 import numpy as np
 from PIL import Image, ImageOps
 
-WIDTH = 128
-HEIGHT = 64
-FRAME_BYTES = (WIDTH * HEIGHT) // 8  # 1024 bytes
-
+WIDTH, HEIGHT = 128, 64
+FRAME_BYTES = (WIDTH * HEIGHT) // 8
 PHOTO_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
 VIDEO_EXTS = {".mp4", ".mov", ".avi", ".mkv", ".webm"}
+AUDIO_EXTS = {".mp3", ".wav", ".ogg", ".m4a", ".pcm"}
 
+def img_to_xbm(img: Image.Image) -> bytes:
+    img = ImageOps.exif_transpose(img).convert("L").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+    bw = img.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
+    bits = (np.array(bw, dtype=np.uint8) > 0).astype(np.uint8)
+    return np.packbits(bits, axis=1, bitorder="little").tobytes()
 
-def pil_to_xbm_bytes(img: Image.Image) -> bytes:
-    img = ImageOps.exif_transpose(img)
-    gray = img.convert("L").resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-    bw = gray.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
-    arr = np.array(bw, dtype=np.uint8)
-    bits = (arr > 0).astype(np.uint8)
-    packed = np.packbits(bits, axis=1, bitorder="little")
-    return packed.tobytes()
+def convert_photo(src, dst):
+    os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+    with Image.open(src) as im:
+        data = img_to_xbm(im)
+    with open(dst, "wb") as f:
+        f.write(data)
 
-
-def save_photo_bin(src_path: str, dst_bin_path: str) -> bool:
-    try:
-        os.makedirs(os.path.dirname(dst_bin_path) or ".", exist_ok=True)
-        with Image.open(src_path) as img:
-            data = pil_to_xbm_bytes(img)
-        if len(data) != FRAME_BYTES:
-            return False
-        with open(dst_bin_path, "wb") as f:
-            f.write(data)
-        print(f"[OK PHOTO] {src_path} -> {dst_bin_path}")
-        return True
-    except Exception as e:
-        print(f"[ERR PHOTO] {src_path}: {e}")
+def convert_video(src, dst, fps=8, max_frames=180):
+    os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+    cap = cv2.VideoCapture(src)
+    if not cap.isOpened():
         return False
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    step = max(1, int(round(src_fps / fps)))
+    idx = written = 0
+    with open(dst, "wb") as f:
+        while cap.isOpened() and written < max_frames:
+            ok, frame = cap.read()
+            if not ok:
+                break
+            if idx % step == 0:
+                xbm = img_to_xbm(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)))
+                if len(xbm) == FRAME_BYTES:
+                    f.write(xbm)
+                    written += 1
+            idx += 1
+    cap.release()
+    return written > 0
 
+def convert_audio_pcm(src, dst):
+    os.makedirs(os.path.dirname(dst) or ".", exist_ok=True)
+    cmd = [
+        "ffmpeg", "-y", "-i", src,
+        "-f", "s16le", "-acodec", "pcm_s16le",
+        "-ac", "2", "-ar", "44100", dst
+    ]
+    r = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return r.returncode == 0
 
-def save_video_bin(src_path: str, dst_bin_path: str, target_fps: int = 8, max_frames: int = 180) -> bool:
-    try:
-        os.makedirs(os.path.dirname(dst_bin_path) or ".", exist_ok=True)
-        cap = cv2.VideoCapture(src_path)
-        if not cap.isOpened():
-            print(f"[ERR VIDEO] Cannot open: {src_path}")
-            return False
-
-        src_fps = cap.get(cv2.CAP_PROP_FPS)
-        if not src_fps or src_fps <= 1:
-            src_fps = 25.0
-
-        step = max(1, int(round(src_fps / float(target_fps))))
-        frames_written = 0
-        frame_idx = 0
-
-        with open(dst_bin_path, "wb") as f:
-            while cap.isOpened() and frames_written < max_frames:
-                ret, frame = cap.read()
-                if not ret:
-                    break
-                if frame_idx % step == 0:
-                    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-                    xbm_frame = pil_to_xbm_bytes(Image.fromarray(rgb))
-                    if len(xbm_frame) == FRAME_BYTES:
-                        f.write(xbm_frame)
-                        frames_written += 1
-                frame_idx += 1
-
-        cap.release()
-        print(f"[OK VIDEO] {src_path} -> {dst_bin_path} ({frames_written} frames)")
-        return frames_written > 0
-    except Exception as e:
-        print(f"[ERR VIDEO] {src_path}: {e}")
-        return False
-
-
-def scan_dir_media(src_dir: str, out_photo_dir: str, out_video_dir: str) -> tuple[list[str], list[str]]:
-    photos = []
-    videos = []
-
-    if not os.path.isdir(src_dir):
-        return photos, videos
-
-    for entry in sorted(os.listdir(src_dir)):
-        if entry.startswith("."):
+def scan_folder(src_dir, rel_prefix, oled_root):
+    node = {"name": os.path.basename(src_dir), "photos": [], "videos": [], "audio": [], "folders": []}
+    entries = sorted(os.listdir(src_dir))
+    for name in entries:
+        if name.startswith("."):
             continue
-        full_path = os.path.join(src_dir, entry)
-        if not os.path.isfile(full_path):
-            continue
-
-        base, ext = os.path.splitext(entry)
+        p = os.path.join(src_dir, name)
+        base, ext = os.path.splitext(name)
         ext = ext.lower()
-        bin_name = f"{base}.bin"
-
-        if ext in PHOTO_EXTS:
-            if save_photo_bin(full_path, os.path.join(out_photo_dir, bin_name)):
-                photos.append(bin_name)
+        if os.path.isdir(p):
+            sub_rel = f"{rel_prefix}/{name}" if rel_prefix else name
+            node["folders"].append(scan_folder(p, sub_rel, oled_root))
+        elif ext in PHOTO_EXTS:
+            out_rel = f"photos/{rel_prefix}/{base}.bin" if rel_prefix else f"photos/{base}.bin"
+            convert_photo(p, os.path.join(oled_root, out_rel))
+            node["photos"].append(f"{base}.bin")
         elif ext in VIDEO_EXTS:
-            if save_video_bin(full_path, os.path.join(out_video_dir, bin_name)):
-                videos.append(bin_name)
+            out_rel = f"videos/{rel_prefix}/{base}.bin" if rel_prefix else f"videos/{base}.bin"
+            if convert_video(p, os.path.join(oled_root, out_rel)):
+                node["videos"].append(f"{base}.bin")
+        elif ext in AUDIO_EXTS:
+            out_rel = f"audio/{rel_prefix}/{base}.pcm" if rel_prefix else f"audio/{base}.pcm"
+            if convert_audio_pcm(p, os.path.join(oled_root, out_rel)):
+                node["audio"].append(f"{base}.pcm")
+    return node
 
-    return photos, videos
-
-
-def main() -> None:
-    media_root = "media"
+def main():
     oled_root = "oled"
-    os.makedirs(media_root, exist_ok=True)
-    os.makedirs(os.path.join(oled_root, "photos"), exist_ok=True)
-    os.makedirs(os.path.join(oled_root, "videos"), exist_ok=True)
-
-    root_photos, root_videos = scan_dir_media(
-        media_root,
-        os.path.join(oled_root, "photos"),
-        os.path.join(oled_root, "videos"),
-    )
-
-    folders_data = []
-    for entry in sorted(os.listdir(media_root)):
-        if entry.startswith("."):
-            continue
-        sub_src = os.path.join(media_root, entry)
-        if os.path.isdir(sub_src):
-            sub_photos, sub_videos = scan_dir_media(
-                sub_src,
-                os.path.join(oled_root, "photos", entry),
-                os.path.join(oled_root, "videos", entry),
-            )
-            folders_data.append({
-                "name": entry,
-                "photos": sub_photos,
-                "videos": sub_videos,
-            })
-
+    os.makedirs("media", exist_ok=True)
+    tree = scan_folder("media", "", oled_root)
     manifest = {
-        "photos": root_photos,
-        "videos": root_videos,
-        "folders": folders_data,
+        "photos": tree["photos"],
+        "videos": tree["videos"],
+        "audio": tree["audio"],
+        "folders": tree["folders"],
     }
-
-    manifest_path = os.path.join(oled_root, "manifest.json")
-    with open(manifest_path, "w", encoding="utf-8") as f:
+    with open(os.path.join(oled_root, "manifest.json"), "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
-
-    print("Updated:", manifest_path)
-    print(json.dumps(manifest, indent=2))
-
 
 if __name__ == "__main__":
     main()
